@@ -27,6 +27,27 @@ const FACE_MIRROR = [2, 1, 0, 3, 4, 5];
 let parts = [], boxes = [];
 const lookup = new Int32Array(W * H); // texel -> box*6+face, or -1
 
+// Six faces of a box: geometry from min/max, texture rects from the skin layout.
+function cubeFaces([x0, y0, z0], [x1, y1, z1], r) {
+  const X = x1 - x0, Y = y1 - y0, Z = z1 - z0;
+  return [
+    { name: 'Right', rect: r[0], O: [x0, y1, z0], U: [0, 0, Z], V: [0, -Y, 0], n: [-1, 0, 0] },
+    { name: 'Front', rect: r[1], O: [x0, y1, z1], U: [X, 0, 0], V: [0, -Y, 0], n: [0, 0, 1] },
+    { name: 'Left', rect: r[2], O: [x1, y1, z1], U: [0, 0, -Z], V: [0, -Y, 0], n: [1, 0, 0] },
+    { name: 'Back', rect: r[3], O: [x1, y1, z0], U: [-X, 0, 0], V: [0, -Y, 0], n: [0, 0, -1] },
+    { name: 'Top', rect: r[4], O: [x0, y1, z0], U: [X, 0, 0], V: [0, 0, Z], n: [0, 1, 0] },
+    { name: 'Bottom', rect: r[5], O: [x0, y0, z0], U: [X, 0, 0], V: [0, 0, Z], n: [0, -1, 0] },
+  ];
+}
+function makeFaces(p, u, v, g) {
+  const [w, h, d] = p.size;
+  const min = p.min.map(c => c - g), max = p.min.map((c, k) => c + p.size[k] + g);
+  const faces = cubeFaces(min, max, [
+    [u, v + d, d, h], [u + d, v + d, w, h], [u + d + w, v + d, d, h],
+    [u + 2 * d + w, v + d, w, h], [u + d, v, w, d], [u + d + w, v, w, d]]);
+  return { min, max, faces };
+}
+
 function buildModel() {
   const a = state.slim ? 3 : 4;
   parts = [
@@ -41,29 +62,19 @@ function buildModel() {
   lookup.fill(-1);
   parts.forEach((p, pi) => {
     for (let layer = 0; layer < 2; layer++) {
-      const g = layer ? p.inflate : 0;
-      const [w, h, d] = p.size;
       const [u, v] = layer ? p.ouv : p.uv;
-      const x0 = p.min[0] - g, y0 = p.min[1] - g, z0 = p.min[2] - g;
-      const x1 = p.min[0] + w + g, y1 = p.min[1] + h + g, z1 = p.min[2] + d + g;
-      const X = x1 - x0, Y = y1 - y0, Z = z1 - z0;
-      const faces = [
-        { name: 'Right', rect: [u, v + d, d, h], O: [x0, y1, z0], U: [0, 0, Z], V: [0, -Y, 0], n: [-1, 0, 0] },
-        { name: 'Front', rect: [u + d, v + d, w, h], O: [x0, y1, z1], U: [X, 0, 0], V: [0, -Y, 0], n: [0, 0, 1] },
-        { name: 'Left', rect: [u + d + w, v + d, d, h], O: [x1, y1, z1], U: [0, 0, -Z], V: [0, -Y, 0], n: [1, 0, 0] },
-        { name: 'Back', rect: [u + 2 * d + w, v + d, w, h], O: [x1, y1, z0], U: [-X, 0, 0], V: [0, -Y, 0], n: [0, 0, -1] },
-        { name: 'Top', rect: [u + d, v, w, d], O: [x0, y1, z0], U: [X, 0, 0], V: [0, 0, Z], n: [0, 1, 0] },
-        { name: 'Bottom', rect: [u + d + w, v, w, d], O: [x0, y0, z0], U: [X, 0, 0], V: [0, 0, Z], n: [0, -1, 0] },
-      ];
+      const m = makeFaces(p, u, v, layer ? p.inflate : 0);
       const bi = boxes.length;
-      faces.forEach((f, fi) => {
+      m.faces.forEach((f, fi) => {
         const [rx, ry, rw, rh] = f.rect;
         for (let y = ry; y < ry + rh; y++) for (let x = rx; x < rx + rw; x++) lookup[y * W + x] = bi * 6 + fi;
       });
-      boxes.push({ part: pi, layer, min: [x0, y0, z0], max: [x1, y1, z1], faces, uv: [u, v], dims: [w, h, d] });
+      boxes.push({ part: pi, layer, min: m.min, max: m.max, faces: m.faces, uv: [u, v], dims: p.size });
     }
   });
   buildGeometry();
+  buildGear();
+  paintGear();
   buildMask();
   dirty3d = dirty2d = true;
 }
@@ -152,6 +163,7 @@ function effectiveTool(e) { return e.altKey ? 'picker' : state.tool; }
 
 function strokeStart(x, y, e) {
   const tool = effectiveTool(e);
+  if (tool === 'pose') return;
   stroke = { tool, seen: new Set(), last: [x, y] };
   if (tool === 'picker') return pickColor(x, y);
   pushUndo();
@@ -252,7 +264,7 @@ let hlDirty = true;
 const glc = $('#gl');
 const gl = glc.getContext('webgl', { alpha: false, antialias: true });
 const hasDeriv = gl && gl.getExtension('OES_standard_derivatives');
-let prog, vbo, texGL, hlGL, uni = {};
+let prog, vbo, gearVbo, texGL, hlGL, gearGL, uni = {};
 
 const VS = `
 attribute vec3 aPos; attribute vec2 aUV; attribute vec3 aN; attribute vec4 aRect;
@@ -266,12 +278,12 @@ void main(){
 const FS = `
 ${hasDeriv ? '#extension GL_OES_standard_derivatives : enable' : ''}
 precision mediump float;
-uniform sampler2D uTex, uHL; uniform float uGrid;
+uniform sampler2D uTex, uHL; uniform float uGrid, uGear;
 varying vec2 vUV; varying float vL; varying vec4 vRect;
 void main(){
   vec2 uv = clamp(vUV, vRect.xy, vRect.zw); // MSAA can extrapolate past the face edge
   vec4 c = texture2D(uTex, uv);
-  float h = texture2D(uHL, uv).a;
+  float h = texture2D(uHL, uv).a * (1.0 - uGear);
   if (c.a < 0.5 && h < 0.5) discard;
   vec3 col = c.a < 0.5 ? vec3(0.5) : c.rgb * vL;
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -280,7 +292,7 @@ void main(){
   vec2 f = abs(fract(t) - 0.5);
   ${hasDeriv ? 'vec2 fw = fwidth(t) * 0.75;' : 'vec2 fw = vec2(0.04);'}
   float line = max(step(0.5 - fw.x, f.x), step(0.5 - fw.y, f.y));
-  col = mix(col, contrast, 0.16 * line * uGrid);
+  col = mix(col, contrast, 0.16 * line * uGrid * (1.0 - uGear));
   col = mix(col, contrast, 0.4 * h);
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -301,8 +313,9 @@ function initGL() {
   gl.bindAttribLocation(prog, 3, 'aRect');
   gl.linkProgram(prog);
   gl.useProgram(prog);
-  for (const n of ['uVP', 'uM', 'uLight', 'uTex', 'uHL', 'uGrid']) uni[n] = gl.getUniformLocation(prog, n);
-  vbo = gl.createBuffer();
+  for (const n of ['uVP', 'uM', 'uLight', 'uTex', 'uHL', 'uGrid', 'uGear']) uni[n] = gl.getUniformLocation(prog, n);
+  vbo = gl.createBuffer(); gearVbo = gl.createBuffer();
+  for (let i = 0; i < 4; i++) gl.enableVertexAttribArray(i);
   const mkTex = unit => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -311,34 +324,129 @@ function initGL() {
       gl.texParameteri(gl.TEXTURE_2D, k, v);
     return t;
   };
-  texGL = mkTex(0); hlGL = mkTex(1);
+  texGL = mkTex(0); hlGL = mkTex(1); gearGL = mkTex(2);
   gl.uniform1i(uni.uTex, 0); gl.uniform1i(uni.uHL, 1);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0.396, 0.333, 0.380, 1);
 }
 
+function pushFace(data, f, ox, ts) {
+  const [rx, ry, rw, rh] = f.rect;
+  for (const [s, t] of [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]]) data.push(
+    f.O[0] + s * f.U[0] + t * f.V[0], f.O[1] + s * f.U[1] + t * f.V[1], f.O[2] + s * f.U[2] + t * f.V[2],
+    (ox + rx + s * rw) / ts, (ry + t * rh) / ts,
+    f.n[0], f.n[1], f.n[2],
+    (ox + rx + .01) / ts, (ry + .01) / ts, (ox + rx + rw - .01) / ts, (ry + rh - .01) / ts);
+}
+function bindBuf(buf) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 48, 0);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 48, 12);
+  gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 48, 20);
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 32);
+}
 function buildGeometry() {
   if (!gl) return;
   const data = [];
-  const corners = [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]];
-  for (const b of boxes) for (const f of b.faces) for (const [s, t] of corners) {
-    data.push(
-      f.O[0] + s * f.U[0] + t * f.V[0], f.O[1] + s * f.U[1] + t * f.V[1], f.O[2] + s * f.U[2] + t * f.V[2],
-      (f.rect[0] + s * f.rect[2]) / W, (f.rect[1] + t * f.rect[3]) / H,
-      f.n[0], f.n[1], f.n[2],
-      (f.rect[0] + .01) / W, (f.rect[1] + .01) / H, (f.rect[0] + f.rect[2] - .01) / W, (f.rect[1] + f.rect[3] - .01) / H);
-  }
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  for (const b of boxes) for (const f of b.faces) pushFace(data, f, 0, W);
+  bindBuf(vbo);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 48, 0);
-  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 48, 12);
-  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 48, 20);
-  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 32);
+}
+
+// ---------------------------------------------------------------- gear (armor + held items)
+// Preview only: drawn from its own 128x128 texture. Armor reuses the skin layout
+// (left half: helmet/chestplate/boots, right half: leggings); item sprites sit below.
+const GW = 128;
+const gearImg = new ImageData(GW, GW);
+const gear = { material: 'iron', helmet: false, chest: false, legs: false, boots: false, right: 'none', left: 'none' };
+let gearMeshes = [], gearDirty = true;
+const MATERIALS = { leather: '#9c6238', iron: '#d5d9de', gold: '#f3d443', diamond: '#52e3d4', obsidian: '#4a4458' };
+const ARMOR = [ // piece, part, inflate, texture x offset
+  ['helmet', 0, 1, 0], ['chest', 1, 1.02, 0], ['chest', 2, 1, 0], ['chest', 3, 1, 0],
+  ['legs', 1, .5, 64], ['legs', 4, .5, 64], ['legs', 5, .52, 64], ['boots', 4, 1, 0], ['boots', 5, 1.02, 0],
+];
+// 16x16 sprites: # outline, m/n material light/dark, h handle, y/o flame; grip = hand position
+const ITEMS = {
+  sword: { grip: [2, 13], rows: [
+    '.............###', '............#mm#', '...........#mnm#', '..........#mnm#.', '.........#mnm#..', '........#mnm#...',
+    '.......#mnm#....', '..##..#mnm#.....', '..#n##mnm#......', '...#nnnm#.......', '....#nn#........', '...#h#nn#.......',
+    '..#h#.#n#.......', '.#h#...##.......', '#h#.............', '##..............'] },
+  pickaxe: { grip: [2, 13], rows: [
+    '....########....', '...#mmmmmmmm#...', '....####hmmmm#..', '.......#hh#mmm#.', '......#hh#.#mm#.', '.....#hh#..#mm#.',
+    '....#hh#....#mm#', '...#hh#.....#mm#', '..#hh#......#mm#', '.#hh#........#m#', '#hh#.........#m#', '#h#...........#.',
+    '##..............', '................', '................', '................'] },
+  axe: { grip: [2, 13], rows: [
+    '................', '.........###....', '........#mmm#...', '.......#mmmmm#..', '......#hmmmmn#..', '.....#hh#mmnn#..',
+    '....#hh#.#nn#...', '...#hh#...##....', '..#hh#..........', '.#hh#...........', '#hh#............', '#h#.............',
+    '##..............', '................', '................', '................'] },
+  torch: { grip: [2, 13], rows: [
+    '................', '................', '...........yy...', '..........yooy..', '..........yooy..', '.........#hyy...',
+    '........#hh#....', '.......#hh#.....', '......#hh#......', '.....#hh#.......', '....#hh#........', '...#hh#.........',
+    '..#hh#..........', '.#hh#...........', '#hh#............', '###.............'] },
+};
+
+function buildGear() {
+  if (!gl) return;
+  const data = [];
+  gearMeshes = [];
+  const add = (key, part, fn) => {
+    const start = data.length / 12;
+    fn();
+    gearMeshes.push({ key, part, start, count: data.length / 12 - start });
+  };
+  for (const [piece, pi, g, ox] of ARMOR)
+    add(piece, pi, () => { for (const f of makeFaces(parts[pi], ...parts[pi].uv, g).faces) pushFace(data, f, ox, GW); });
+  [['right', 2], ['left', 3]].forEach(([hand, pi]) => {
+    const k = Object.keys(ITEMS).indexOf(gear[hand]);
+    if (k < 0) return;
+    const it = ITEMS[gear[hand]], p = parts[pi], cx = p.min[0] + p.size[0] / 2, sc = .9;
+    add(hand, pi, () => it.rows.forEach((row, j) => [...row].forEach((ch, i) => {
+      if (ch === '.') return;
+      const z = 1 + (i - it.grip[0] - .5) * sc, y = 13 + (it.grip[1] - j - .5) * sc, r = [k * 16 + i, 64 + j, 1, 1];
+      for (const f of cubeFaces([cx - .5, y, z], [cx + .5, y + sc, z + sc], [r, r, r, r, r, r])) pushFace(data, f, 0, GW);
+    })));
+  });
+  bindBuf(gearVbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  bindBuf(vbo);
+  dirty3d = true;
+}
+
+function paintGear() {
+  const g = gearImg.data;
+  g.fill(0);
+  const mat = hexToRgb(MATERIALS[gear.material]);
+  const put = (x, y, c, k) => g.set([...c.map(v => Math.max(0, Math.min(255, Math.round(v * k)))), 255], (y * GW + x) * 4);
+  const armor = (pi, ox, fis, test) => {
+    for (const fi of fis) {
+      const [rx, ry, rw, rh] = boxes[pi * 2].faces[fi].rect;
+      for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) {
+        if (!test(i, j, fi)) continue;
+        const k = (i === 0 || i === rw - 1 ? .86 : 1) * (j === 0 || !test(i, j - 1, fi) ? 1.12 : 1) *
+          (j === rh - 1 || !test(i, j + 1, fi) ? .78 : 1) * (.97 + Math.random() * .06);
+        put(ox + rx + i, ry + j, mat, k);
+      }
+    }
+  };
+  armor(0, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || (j < 7 && !(fi === 1 && j >= 3 && i >= 1 && i <= 6)));
+  armor(1, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || j < 10);
+  for (const p of [2, 3]) armor(p, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || j < 5);
+  armor(1, 64, [0, 1, 2, 3], (i, j) => j >= 8);
+  for (const p of [4, 5]) {
+    armor(p, 64, [0, 1, 2, 3], (i, j) => j < 9);
+    armor(p, 0, [0, 1, 2, 3, 5], (i, j, fi) => fi === 5 || j >= 8);
+  }
+  const cols = { '#': [[27, 27, 34], 1], m: [mat, 1], n: [mat, .72], h: [[122, 82, 48], 1], y: [[255, 213, 74], 1], o: [[255, 138, 31], 1] };
+  Object.values(ITEMS).forEach((it, k) => it.rows.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch !== '.') put(k * 16 + i, 64 + j, ...cols[ch]);
+  })));
+  gearDirty = true; dirty3d = true;
 }
 
 // camera
 const cam = { yaw: 0.5, pitch: 0.25, dist: 62, target: [0, 16, 0], fov: 40 * Math.PI / 180 };
-const angles = [0, 0, 0, 0, 0, 0]; // per-part rotation about X at its pivot
+const pose = Array.from({ length: 6 }, () => [0, 0, 0]); // per-part XYZ rotation about its pivot
+const walkOff = [0, 0, 0, 0, 0, 0];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -358,10 +466,19 @@ function mul(a, b) {
     o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
   return o;
 }
+function partRot(pi) { // row-major 3x3, R = Rz * Ry * Rx
+  const [x, y, z] = pose[pi];
+  const cx = Math.cos(x + walkOff[pi]), sx = Math.sin(x + walkOff[pi]), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+  return [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+    sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+    -sy, cy * sx, cy * cx];
+}
 function partMatrix(pi) {
-  const a = angles[pi], p = parts[pi].pivot, c = Math.cos(a), s = Math.sin(a);
-  return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0,
-    0, p[1] - (c * p[1] - s * p[2]), p[2] - (s * p[1] + c * p[2]), 1]);
+  const R = partRot(pi), p = parts[pi].pivot;
+  return new Float32Array([R[0], R[3], R[6], 0, R[1], R[4], R[7], 0, R[2], R[5], R[8], 0,
+    p[0] - (R[0] * p[0] + R[1] * p[1] + R[2] * p[2]),
+    p[1] - (R[3] * p[0] + R[4] * p[1] + R[5] * p[2]),
+    p[2] - (R[6] * p[0] + R[7] * p[1] + R[8] * p[2]), 1]);
 }
 
 function render3d() {
@@ -381,10 +498,21 @@ function render3d() {
     gl.uniformMatrix4fv(uni.uM, false, partMatrix(b.part));
     gl.drawArrays(gl.TRIANGLES, i * 36, 36);
   });
+  const shown = gearMeshes.filter(m => m.count && state.partVisible[m.part] && (m.key === 'right' || m.key === 'left' || gear[m.key]));
+  if (shown.length) {
+    bindBuf(gearVbo);
+    gl.uniform1i(uni.uTex, 2); gl.uniform1f(uni.uGear, 1);
+    for (const m of shown) {
+      gl.uniformMatrix4fv(uni.uM, false, partMatrix(m.part));
+      gl.drawArrays(gl.TRIANGLES, m.start, m.count);
+    }
+    bindBuf(vbo);
+    gl.uniform1i(uni.uTex, 0); gl.uniform1f(uni.uGear, 0);
+  }
 }
 
 // Ray pick against the boxes of the active layer -> texel [x, y] or null
-function pick(clientX, clientY) {
+function pick(clientX, clientY, baseOnly) {
   const rc = glc.getBoundingClientRect();
   const nx = (clientX - rc.left) / rc.width * 2 - 1, ny = 1 - (clientY - rc.top) / rc.height * 2;
   const { eye, f, r, u } = camBasis();
@@ -392,15 +520,11 @@ function pick(clientX, clientY) {
   const rd = [0, 1, 2].map(k => f[k] + r[k] * nx * th * asp + u[k] * ny * th);
   let best = null;
   for (const b of boxes) {
-    if (b.layer !== state.layer || !state.partVisible[b.part]) continue;
-    let o = eye, d = rd;
-    const a = angles[b.part];
-    if (a) { // bring the ray into the part's unrotated space
-      const p = parts[b.part].pivot, c = Math.cos(-a), s = Math.sin(-a);
-      const q = sub(eye, p);
-      o = [q[0] + p[0], q[1] * c - q[2] * s + p[1], q[1] * s + q[2] * c + p[2]];
-      d = [rd[0], rd[1] * c - rd[2] * s, rd[1] * s + rd[2] * c];
-    }
+    if (b.layer !== (baseOnly ? 0 : state.layer) || !state.partVisible[b.part]) continue;
+    // bring the ray into the part's unposed space (inverse rotation = transpose)
+    const R = partRot(b.part), p = parts[b.part].pivot, q = sub(eye, p);
+    const o = [0, 1, 2].map(k => R[k] * q[0] + R[3 + k] * q[1] + R[6 + k] * q[2] + p[k]);
+    const d = [0, 1, 2].map(k => R[k] * rd[0] + R[3 + k] * rd[1] + R[6 + k] * rd[2]);
     let tmin = -Infinity, tmax = Infinity, axis = -1, side = 0, miss = false;
     for (let k = 0; k < 3 && !miss; k++) {
       if (Math.abs(d[k]) < 1e-9) { miss = o[k] < b.min[k] || o[k] > b.max[k]; continue; }
@@ -415,18 +539,22 @@ function pick(clientX, clientY) {
     const rel = sub([o[0] + d[0] * tmin, o[1] + d[1] * tmin, o[2] + d[2] * tmin], fc.O);
     const i = Math.max(0, Math.min(fc.rect[2] - 1, Math.floor(dot(rel, fc.U) / dot(fc.U, fc.U) * fc.rect[2])));
     const j = Math.max(0, Math.min(fc.rect[3] - 1, Math.floor(dot(rel, fc.V) / dot(fc.V, fc.V) * fc.rect[3])));
-    best = { t: tmin, x: fc.rect[0] + i, y: fc.rect[1] + j };
+    best = { t: tmin, x: fc.rect[0] + i, y: fc.rect[1] + j, part: b.part };
   }
   return best;
 }
 
 // 3D pointer input
-let drag = null; // 'paint' | 'orbit'
+let drag = null, posePart = 0; // 'paint' | 'orbit' | 'pose'
+const posing = e => state.tool === 'pose' && !e.altKey;
 glc.addEventListener('contextmenu', e => e.preventDefault());
 glc.addEventListener('pointerdown', e => {
   glc.setPointerCapture(e.pointerId);
-  const hit = e.button === 0 ? pick(e.clientX, e.clientY) : null;
-  if (hit) { drag = 'paint'; strokeStart(hit.x, hit.y, e); }
+  const hit = e.button === 0 ? pick(e.clientX, e.clientY, posing(e)) : null;
+  if (hit && posing(e)) {
+    if (hit.part === 1) drag = 'orbit'; // the body stays put
+    else { drag = 'pose'; posePart = hit.part; $('#pose').value = 'custom'; }
+  } else if (hit) { drag = 'paint'; strokeStart(hit.x, hit.y, e); }
   else { drag = 'orbit'; setHover(null); }
 });
 glc.addEventListener('pointermove', e => {
@@ -434,6 +562,20 @@ glc.addEventListener('pointermove', e => {
     cam.yaw -= e.movementX * .008;
     cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + e.movementY * .008));
     dirty3d = true;
+    return;
+  }
+  if (drag === 'pose') {
+    const front = Math.cos(cam.yaw) >= 0 ? 1 : -1, p = pose[posePart];
+    p[0] += e.movementY * .012 * front;
+    p[posePart ? 2 : 1] += e.movementX * .012 * front;
+    dirty3d = true;
+    return;
+  }
+  if (posing(e)) {
+    const h = pick(e.clientX, e.clientY, true);
+    setHover(null);
+    glc.style.cursor = h && h.part !== 1 ? 'move' : 'grab';
+    $('#status').textContent = h ? (h.part === 1 ? 'Body (fixed)' : parts[h.part].name + ' · drag to pose') : 'Pose · drag the head, arms or legs';
     return;
   }
   const hit = pick(e.clientX, e.clientY);
@@ -523,7 +665,7 @@ tex2d.addEventListener('pointerleave', () => { if (!painting2d) setHover(null); 
 function frame(now) {
   if (state.walk) {
     const s = Math.sin(now / 280) * .7;
-    angles[2] = s; angles[3] = -s; angles[4] = -s; angles[5] = s;
+    walkOff[2] = s; walkOff[3] = -s; walkOff[4] = -s; walkOff[5] = s;
     dirty3d = true;
   }
   if (dirtyTex) {
@@ -533,6 +675,11 @@ function frame(now) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pix.buffer));
     }
     dirtyTex = false; dirty3d = dirty2d = true;
+  }
+  if (gearDirty && gl) {
+    gl.activeTexture(gl.TEXTURE2);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GW, GW, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(gearImg.data.buffer));
+    gearDirty = false; dirty3d = true;
   }
   if (hlDirty && gl) {
     gl.activeTexture(gl.TEXTURE1);
@@ -686,6 +833,7 @@ const ICONS = {
   fill: '............/....#......./...#o#....../..#ooo#...../.#ooooo#.b../#ooooooo#b../.#ooooo#.bb./..#ooo#..bb./...#o#...b../....#......./............/............',
   picker: '.........##./........####/......#####./.......###../......#o##../.....#oo#.#./....#oo#..../...#oo#...../..#oo#....../.#o##......./.##........./............',
   lighten: '.....#....../.#...#...#../..#.....#.../....###...../...#ooo#..../##.#ooo#.##./...#ooo#..../....###...../..#.....#.../.#...#...#../.....#....../............',
+  pose: '....###...../...#ooo#..../...#ooo#..../....###...../.#########../.....#....../.....#....../.....#....../....#.#...../...#...#..../..#.....#.../.#.......#..',
   darken: '....####..../..##oo#...../.#ooo#....../.#oo#......./#ooo#......./#ooo#......./#oooo#....#./.#oooo####o#/.#oooooooo#./..##oooo##../....####..../............',
 };
 function buildIcons() {
@@ -730,7 +878,7 @@ $('#showOverlay').addEventListener('change', e => {
   dirty3d = true;
 });
 $('#grid').addEventListener('change', e => { state.grid = e.target.checked; dirty3d = dirty2d = true; });
-$('#walk').addEventListener('change', e => { state.walk = e.target.checked; if (!state.walk) angles.fill(0); dirty3d = true; });
+$('#walk').addEventListener('change', e => { state.walk = e.target.checked; if (!state.walk) walkOff.fill(0); dirty3d = true; });
 
 function setSlim(slim) {
   state.slim = slim;
@@ -746,6 +894,26 @@ $('#file').onchange = e => { importFile(e.target.files[0]); e.target.value = '';
 $('#btnExport').onclick = exportPng;
 $('#btnUndo').onclick = () => stepHistory(undoStack, redoStack);
 $('#btnRedo').onclick = () => stepHistory(redoStack, undoStack);
+
+// poses: part index -> [x, y, z] radians
+const POSES = {
+  stand: {},
+  stride: { 2: [-.6, 0, 0], 3: [.6, 0, 0], 4: [.6, 0, 0], 5: [-.6, 0, 0] },
+  wave: { 0: [0, 0, .12], 3: [0, 0, 2.5], 2: [0, 0, -.1] },
+  tpose: { 2: [0, 0, -1.5708], 3: [0, 0, 1.5708] },
+  sit: { 2: [-.5, 0, -.1], 3: [-.5, 0, .1], 4: [-1.45, 0, -.2], 5: [-1.45, 0, .2] },
+  attack: { 0: [-.15, 0, 0], 2: [-2.2, 0, -.1], 3: [.35, 0, .1], 4: [.35, 0, 0], 5: [-.35, 0, 0] },
+  reach: { 2: [-1.5708, 0, 0], 3: [-1.5708, 0, 0] },
+};
+$('#pose').addEventListener('change', e => {
+  const p = POSES[e.target.value];
+  if (!p) return;
+  pose.forEach((a, i) => a.splice(0, 3, ...(p[i] || [0, 0, 0])));
+  dirty3d = true;
+});
+$('#material').addEventListener('change', e => { gear.material = e.target.value; paintGear(); });
+for (const c of document.querySelectorAll('[data-piece]')) c.addEventListener('change', () => { gear[c.dataset.piece] = c.checked; dirty3d = true; });
+for (const c of document.querySelectorAll('[data-hand]')) c.addEventListener('change', () => { gear[c.dataset.hand] = c.value; buildGear(); });
 
 let dragDepth = 0;
 addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('drop'); });
@@ -765,7 +933,7 @@ addEventListener('keydown', e => {
     else if (k === 's') { e.preventDefault(); exportPng(); }
     return;
   }
-  const tool = { b: 'pencil', e: 'eraser', g: 'fill', i: 'picker', l: 'lighten', d: 'darken' }[k];
+  const tool = { p: 'pose', b: 'pencil', e: 'eraser', g: 'fill', i: 'picker', l: 'lighten', d: 'darken' }[k];
   if (tool) setTool(tool);
   else if (k === 'm') { state.mirror = !state.mirror; $('#mirror').checked = state.mirror; }
   else if (k === '[') setSize(state.size - 1);

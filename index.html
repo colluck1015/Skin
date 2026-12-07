@@ -30,6 +30,11 @@
   <label class="check" title="Mirror strokes left / right (M)"><input type="checkbox" id="mirror"> Symmetry</label>
   <label class="check"><input type="checkbox" id="grid" checked> Grid</label>
   <label class="check"><input type="checkbox" id="walk"> Walk</label>
+  <label title="Pick a pose, or use the Pose tool to drag limbs">Pose <select id="pose">
+    <option value="stand">Stand</option><option value="stride">Stride</option><option value="wave">Wave</option>
+    <option value="tpose">T-pose</option><option value="sit">Sit</option><option value="attack">Attack</option>
+    <option value="reach">Reach</option><option value="custom" disabled>Custom</option>
+  </select></label>
 </div>
 
 <main>
@@ -60,6 +65,26 @@
         </div>
       </div>
       <div class="parts" id="parts"></div>
+      <div class="gear" title="Preview only: not saved into the skin">
+        <label>Armor <select id="material">
+          <option value="leather">Leather</option><option value="iron" selected>Iron</option><option value="gold">Gold</option>
+          <option value="diamond">Diamond</option><option value="obsidian">Obsidian</option>
+        </select></label>
+        <div class="pieces">
+          <label class="check"><input type="checkbox" data-piece="helmet"> Helmet</label>
+          <label class="check"><input type="checkbox" data-piece="chest"> Chestplate</label>
+          <label class="check"><input type="checkbox" data-piece="legs"> Leggings</label>
+          <label class="check"><input type="checkbox" data-piece="boots"> Boots</label>
+        </div>
+      </div>
+      <div class="gear" title="Preview only: not saved into the skin">
+        <label>Right hand <select data-hand="right">
+          <option value="none">Empty</option><option value="sword">Sword</option><option value="pickaxe">Pickaxe</option><option value="axe">Axe</option><option value="torch">Torch</option>
+        </select></label>
+        <label>Left hand <select data-hand="left">
+          <option value="none">Empty</option><option value="sword">Sword</option><option value="pickaxe">Pickaxe</option><option value="axe">Axe</option><option value="torch">Torch</option>
+        </select></label>
+      </div>
     </div>
   </div>
 
@@ -70,6 +95,7 @@
     <button data-tool="picker" title="Color picker (I) — or hold Alt with any tool"></button>
     <button data-tool="lighten" title="Lighten (L)"></button>
     <button data-tool="darken" title="Darken (D)"></button>
+    <button data-tool="pose" title="Pose (P) — drag the head, arms or legs on the model"></button>
   </aside>
 </main>
 
