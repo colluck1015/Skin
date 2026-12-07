@@ -358,13 +358,36 @@ function buildGeometry() {
 // (left half: helmet/chestplate/boots, right half: leggings); item sprites sit below.
 const GW = 128;
 const gearImg = new ImageData(GW, GW);
-const gear = { material: 'iron', helmet: false, chest: false, legs: false, boots: false, right: 'none', left: 'none' };
+const gear = {
+  material: 'iron', helmet: false, chest: false, legs: false, boots: false, right: 'none', left: 'none',
+  armorPx: [null, null],              // 64x32 RGBA per armor layer when loaded from a game file
+  heldPx: { right: null, left: null }, // 16x16 RGBA per hand when loaded from a game file
+};
 let gearMeshes = [], gearDirty = true;
 const MATERIALS = { leather: '#9c6238', iron: '#d5d9de', gold: '#f3d443', diamond: '#52e3d4', obsidian: '#4a4458' };
 const ARMOR = [ // piece, part, inflate, texture x offset
   ['helmet', 0, 1, 0], ['chest', 1, 1.02, 0], ['chest', 2, 1, 0], ['chest', 3, 1, 0],
   ['legs', 1, .5, 64], ['legs', 4, .5, 64], ['legs', 5, .52, 64], ['boots', 4, 1, 0], ['boots', 5, 1.02, 0],
 ];
+// Armor always uses 4px arms, like the game does.
+function armorPart(pi) {
+  const p = parts[pi];
+  return pi === 2 || pi === 3 ? { ...p, size: [4, 12, 4], min: [pi === 2 ? -8 : 4, 12, -2] } : p;
+}
+const armorRect = (pi, fi) => makeFaces(armorPart(pi), ...parts[pi].uv, 0).faces[fi].rect;
+
+// 16x16 RGBA for the item in a hand: the loaded game texture, or a built-in placeholder sprite
+function heldPixels(hand) {
+  if (gear.heldPx[hand]) return gear.heldPx[hand];
+  const it = ITEMS[gear[hand]];
+  if (!it) return null;
+  const mat = hexToRgb(MATERIALS[gear.material] || MATERIALS.iron);
+  const cols = { '#': [27, 27, 34], m: mat, n: mat.map(v => v * .72), h: [122, 82, 48], y: [255, 213, 74], o: [255, 138, 31] };
+  const px = new Uint8ClampedArray(16 * 16 * 4);
+  it.rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') px.set([...cols[ch], 255], (j * 16 + i) * 4); }));
+  return px;
+}
+
 // 16x16 sprites: # outline, m/n material light/dark, h handle, y/o flame; grip = hand position
 const ITEMS = {
   sword: { grip: [2, 13], rows: [
@@ -395,16 +418,18 @@ function buildGear() {
     gearMeshes.push({ key, part, start, count: data.length / 12 - start });
   };
   for (const [piece, pi, g, ox] of ARMOR)
-    add(piece, pi, () => { for (const f of makeFaces(parts[pi], ...parts[pi].uv, g).faces) pushFace(data, f, ox, GW); });
-  [['right', 2], ['left', 3]].forEach(([hand, pi]) => {
-    const k = Object.keys(ITEMS).indexOf(gear[hand]);
-    if (k < 0) return;
-    const it = ITEMS[gear[hand]], p = parts[pi], cx = p.min[0] + p.size[0] / 2, sc = .9;
-    add(hand, pi, () => it.rows.forEach((row, j) => [...row].forEach((ch, i) => {
-      if (ch === '.') return;
-      const z = 1 + (i - it.grip[0] - .5) * sc, y = 13 + (it.grip[1] - j - .5) * sc, r = [k * 16 + i, 64 + j, 1, 1];
-      for (const f of cubeFaces([cx - .5, y, z], [cx + .5, y + sc, z + sc], [r, r, r, r, r, r])) pushFace(data, f, 0, GW);
-    })));
+    add(piece, pi, () => { for (const f of makeFaces(armorPart(pi), ...parts[pi].uv, g).faces) pushFace(data, f, ox, GW); });
+  [['right', 2, 0], ['left', 3, 16]].forEach(([hand, pi, ox]) => {
+    const px = heldPixels(hand);
+    if (!px) return;
+    const grip = (ITEMS[gear[hand]] || { grip: [2, 13] }).grip, p = parts[pi], cx = p.min[0] + p.size[0] / 2, sc = .9;
+    add(hand, pi, () => {
+      for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+        if (px[(j * 16 + i) * 4 + 3] < 128) continue;
+        const z = 1 + (i - grip[0] - .5) * sc, y = 13 + (grip[1] - j - .5) * sc, r = [ox + i, 64 + j, 1, 1];
+        for (const f of cubeFaces([cx - .5, y, z], [cx + .5, y + sc, z + sc], [r, r, r, r, r, r])) pushFace(data, f, 0, GW);
+      }
+    });
   });
   bindBuf(gearVbo);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
@@ -415,11 +440,11 @@ function buildGear() {
 function paintGear() {
   const g = gearImg.data;
   g.fill(0);
-  const mat = hexToRgb(MATERIALS[gear.material]);
+  const mat = hexToRgb(MATERIALS[gear.material] || MATERIALS.iron);
   const put = (x, y, c, k) => g.set([...c.map(v => Math.max(0, Math.min(255, Math.round(v * k)))), 255], (y * GW + x) * 4);
   const armor = (pi, ox, fis, test) => {
     for (const fi of fis) {
-      const [rx, ry, rw, rh] = boxes[pi * 2].faces[fi].rect;
+      const [rx, ry, rw, rh] = armorRect(pi, fi);
       for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) {
         if (!test(i, j, fi)) continue;
         const k = (i === 0 || i === rw - 1 ? .86 : 1) * (j === 0 || !test(i, j - 1, fi) ? 1.12 : 1) *
@@ -428,18 +453,34 @@ function paintGear() {
       }
     }
   };
-  armor(0, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || (j < 7 && !(fi === 1 && j >= 3 && i >= 1 && i <= 6)));
-  armor(1, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || j < 10);
-  for (const p of [2, 3]) armor(p, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || j < 5);
-  armor(1, 64, [0, 1, 2, 3], (i, j) => j >= 8);
-  for (const p of [4, 5]) {
-    armor(p, 64, [0, 1, 2, 3], (i, j) => j < 9);
-    armor(p, 0, [0, 1, 2, 3, 5], (i, j, fi) => fi === 5 || j >= 8);
+  // Game armor textures are 64x32 with right limbs only; left limbs are the mirror image.
+  gear.armorPx.forEach((src, L) => {
+    if (!src) return;
+    const ox = L * 64;
+    for (let y = 0; y < 32; y++) g.set(src.subarray(y * 256, y * 256 + 256), (y * GW + ox) * 4);
+    for (const pi of [3, 5]) for (let fi = 0; fi < 6; fi++) {
+      const [lx, ly, lw, lh] = armorRect(pi, fi), [rx, ry] = armorRect(PART_MIRROR[pi], FACE_MIRROR[fi]);
+      for (let j = 0; j < lh; j++) for (let i = 0; i < lw; i++) {
+        const o = ((ry + j) * GW + ox + rx + lw - 1 - i) * 4;
+        g.copyWithin(((ly + j) * GW + ox + lx + i) * 4, o, o + 4);
+      }
+    }
+  });
+  const builtin = !gear.material.startsWith('mc:'); // placeholder art until game textures are loaded
+  if (builtin) {
+    armor(0, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || (j < 7 && !(fi === 1 && j >= 3 && i >= 1 && i <= 6)));
+    armor(1, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || j < 10);
+    for (const p of [2, 3]) armor(p, 0, [0, 1, 2, 3, 4], (i, j, fi) => fi === 4 || j < 5);
+    for (const p of [4, 5]) armor(p, 0, [0, 1, 2, 3, 5], (i, j, fi) => fi === 5 || j >= 8);
   }
-  const cols = { '#': [[27, 27, 34], 1], m: [mat, 1], n: [mat, .72], h: [[122, 82, 48], 1], y: [[255, 213, 74], 1], o: [[255, 138, 31], 1] };
-  Object.values(ITEMS).forEach((it, k) => it.rows.forEach((row, j) => [...row].forEach((ch, i) => {
-    if (ch !== '.') put(k * 16 + i, 64 + j, ...cols[ch]);
-  })));
+  if (builtin) {
+    armor(1, 64, [0, 1, 2, 3], (i, j) => j >= 8);
+    for (const p of [4, 5]) armor(p, 64, [0, 1, 2, 3], (i, j) => j < 9);
+  }
+  [['right', 0], ['left', 16]].forEach(([hand, ox]) => {
+    const px = heldPixels(hand);
+    if (px) for (let y = 0; y < 16; y++) g.set(px.subarray(y * 64, y * 64 + 64), ((64 + y) * GW + ox) * 4);
+  });
   gearDirty = true; dirty3d = true;
 }
 
@@ -771,6 +812,107 @@ function exportPng() {
   a.click();
 }
 
+// ---------------------------------------------------------------- game textures
+// Armor and item textures are read straight out of the user's own game .jar
+// (or a resource pack .zip) in the browser; nothing is bundled with this app.
+const mc = { armor: {}, items: new Map() };
+
+async function readZip(file) {
+  const buf = await file.arrayBuffer(), dv = new DataView(buf), td = new TextDecoder();
+  let e = buf.byteLength - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('not a .jar or .zip file');
+  const entries = new Map();
+  let off = dv.getUint32(e + 16, true);
+  for (let n = dv.getUint16(e + 10, true); n > 0 && dv.getUint32(off, true) === 0x02014b50; n--) {
+    const nl = dv.getUint16(off + 28, true);
+    entries.set(td.decode(new Uint8Array(buf, off + 46, nl)),
+      { buf, method: dv.getUint16(off + 10, true), size: dv.getUint32(off + 20, true), at: dv.getUint32(off + 42, true) });
+    off += 46 + nl + dv.getUint16(off + 30, true) + dv.getUint16(off + 32, true);
+  }
+  return entries;
+}
+async function pngPixels(ent, w, h) {
+  const dv = new DataView(ent.buf);
+  const raw = new Uint8Array(ent.buf, ent.at + 30 + dv.getUint16(ent.at + 26, true) + dv.getUint16(ent.at + 28, true), ent.size);
+  const body = ent.method === 0 ? raw : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+  const bmp = await createImageBitmap(new Blob([body], { type: 'image/png' }));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  // items can be animation strips: use the top square frame
+  x.drawImage(bmp, 0, 0, bmp.width, w === h ? Math.min(bmp.width, bmp.height) : bmp.height, 0, 0, w, h);
+  return x.getImageData(0, 0, w, h).data;
+}
+
+async function loadPack(file) {
+  const armor = {}, items = new Map();
+  try {
+    for (const [name, ent] of await readZip(file)) {
+      let m;
+      if ((m = name.match(/textures\/models\/armor\/([a-z_]+?)_(?:layer_)?([12])\.png$/))) (armor[m[1]] ||= {})[m[2]] = ent;
+      else if ((m = name.match(/textures\/entity\/equipment\/(humanoid|humanoid_leggings)\/([a-z_]+)\.png$/))) {
+        if (!m[2].endsWith('_overlay')) (armor[m[2]] ||= {})[m[1] === 'humanoid' ? 1 : 2] = ent;
+      } else if ((m = name.match(/textures\/items?\/([a-z0-9_]+)\.png$/))) items.set(m[1], ent);
+    }
+  } catch (err) {
+    $('#status').textContent = `Could not read ${file.name}: ${err.message}`;
+    return;
+  }
+  if (!Object.keys(armor).length && !items.size) {
+    $('#status').textContent = `No armor or item textures found in ${file.name}`;
+    return;
+  }
+  mc.armor = armor; mc.items = items;
+  const pretty = n => n.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+  const group = (sel, names) => {
+    sel.querySelector('optgroup')?.remove();
+    if (!names.length) return;
+    const g = document.createElement('optgroup'); g.label = 'From ' + file.name;
+    g.append(...names.sort().map(n => new Option(pretty(n), 'mc:' + n)));
+    sel.append(g);
+  };
+  group($('#material'), Object.keys(armor));
+  for (const sel of document.querySelectorAll('[data-hand]')) {
+    group(sel, [...items.keys()]);
+    if (!sel.value) { sel.value = 'none'; setHeld(sel.dataset.hand, 'none'); }
+  }
+  const mats = Object.keys(armor);
+  if (mats.length) {
+    $('#material').value = 'mc:' + (armor.iron ? 'iron' : mats[0]);
+    await setMaterial($('#material').value);
+  } else if (!$('#material').value) { $('#material').value = 'iron'; await setMaterial('iron'); }
+  $('#status').textContent = `Loaded ${mats.length} armor sets and ${items.size} items from ${file.name}`;
+}
+
+async function setMaterial(v) {
+  gear.material = v;
+  let px = [null, null];
+  if (v.startsWith('mc:')) {
+    const a = mc.armor[v.slice(3)] || {};
+    const tint = v === 'mc:leather' ? [160, 101, 64] : null; // leather is stored grey and dyed by the game
+    px = await Promise.all([a[1], a[2]].map(async ent => {
+      if (!ent) return null;
+      const p = await pngPixels(ent, 64, 32);
+      if (tint) for (let i = 0; i < p.length; i += 4) for (let k = 0; k < 3; k++) p[i + k] = p[i + k] * tint[k] / 255;
+      return p;
+    }));
+    if (gear.material !== v) return;
+  }
+  gear.armorPx = px;
+  paintGear();
+}
+async function setHeld(hand, v) {
+  gear[hand] = v;
+  let px = null;
+  if (v.startsWith('mc:')) {
+    px = await pngPixels(mc.items.get(v.slice(3)), 16, 16);
+    if (gear[hand] !== v) return;
+  }
+  gear.heldPx[hand] = px;
+  buildGear(); paintGear();
+}
+
 // ---------------------------------------------------------------- UI
 const sv = $('#sv'), svc = sv.getContext('2d');
 function drawSV() {
@@ -911,9 +1053,11 @@ $('#pose').addEventListener('change', e => {
   pose.forEach((a, i) => a.splice(0, 3, ...(p[i] || [0, 0, 0])));
   dirty3d = true;
 });
-$('#material').addEventListener('change', e => { gear.material = e.target.value; paintGear(); });
+$('#material').addEventListener('change', e => setMaterial(e.target.value));
 for (const c of document.querySelectorAll('[data-piece]')) c.addEventListener('change', () => { gear[c.dataset.piece] = c.checked; dirty3d = true; });
-for (const c of document.querySelectorAll('[data-hand]')) c.addEventListener('change', () => { gear[c.dataset.hand] = c.value; buildGear(); });
+for (const c of document.querySelectorAll('[data-hand]')) c.addEventListener('change', () => setHeld(c.dataset.hand, c.value));
+$('#btnPack').onclick = () => $('#pack').click();
+$('#pack').onchange = e => { if (e.target.files[0]) loadPack(e.target.files[0]); e.target.value = ''; };
 
 let dragDepth = 0;
 addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('drop'); });
@@ -921,7 +1065,8 @@ addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; doc
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('drop');
-  importFile(e.dataTransfer.files[0]);
+  const f = e.dataTransfer.files[0];
+  if (f && /\.(jar|zip|mcpack)$/i.test(f.name)) loadPack(f); else importFile(f);
 });
 
 addEventListener('keydown', e => {
