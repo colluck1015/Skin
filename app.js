@@ -314,7 +314,7 @@ function initGL() {
   texGL = mkTex(0); hlGL = mkTex(1);
   gl.uniform1i(uni.uTex, 0); gl.uniform1i(uni.uHL, 1);
   gl.enable(gl.DEPTH_TEST);
-  gl.clearColor(0.063, 0.071, 0.086, 1);
+  gl.clearColor(0.396, 0.333, 0.380, 1);
 }
 
 function buildGeometry() {
@@ -459,25 +459,25 @@ const mask = document.createElement('canvas'); mask.width = W; mask.height = H;
 
 function buildMask() { // dims texels no model face uses
   const m = mask.getContext('2d'), d = m.createImageData(W, H);
-  for (let i = 0; i < W * H; i++) if (lookup[i] < 0) d.data[i * 4 + 3] = 150;
+  for (let i = 0; i < W * H; i++) if (lookup[i] < 0) d.data[i * 4 + 3] = 170;
   m.putImageData(d, 0, 0);
 }
 
 function render2d() {
   c2.imageSmoothingEnabled = false;
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    c2.fillStyle = (x + y) & 1 ? '#2a2d35' : '#23262d';
+    c2.fillStyle = (x + y) & 1 ? '#8c8c8c' : '#737373';
     c2.fillRect(x * S * 4, y * S * 4, S * 4, S * 4);
   }
   c2.drawImage(texCanvas, 0, 0, W * S, H * S);
   c2.drawImage(mask, 0, 0, W * S, H * S);
   if (state.grid) {
-    c2.strokeStyle = '#ffffff14'; c2.lineWidth = 1; c2.beginPath();
+    c2.strokeStyle = '#00000022'; c2.lineWidth = 1; c2.beginPath();
     for (let i = 1; i < W; i++) { c2.moveTo(i * S + .5, 0); c2.lineTo(i * S + .5, H * S); c2.moveTo(0, i * S + .5); c2.lineTo(W * S, i * S + .5); }
     c2.stroke();
   }
   c2.lineWidth = 2;
-  c2.font = 'bold 11px system-ui, sans-serif'; c2.textBaseline = 'top';
+  c2.font = 'bold 11px Tahoma, Verdana, sans-serif'; c2.textBaseline = 'top';
   for (const b of boxes) {
     const col = b.layer ? '#59c8ff' : '#ffd166';
     c2.globalAlpha = b.layer === state.layer ? .9 : .35;
@@ -679,6 +679,30 @@ function addRecent(hex) {
   swatches($('#recent'), recent);
 }
 
+// 12x12 pixel icons: # outline, o white, b blue
+const ICONS = {
+  pencil: '........##../.......#oo#./......#oo#o#/.....#oo#oo#/....#oo#oo#./...#oo#oo#../..#oo#oo#.../.#o#ooo#..../.#oo#o#...../.#ooo#....../.####......./............',
+  eraser: '............/.....####.../....#oooo#../...#oooo#o#./..#oooo#oo#./.#oooo#oo#../.#oooo#o#.../.#oooo##..../.######...../............/............/............',
+  fill: '............/....#......./...#o#....../..#ooo#...../.#ooooo#.b../#ooooooo#b../.#ooooo#.bb./..#ooo#..bb./...#o#...b../....#......./............/............',
+  picker: '.........##./........####/......#####./.......###../......#o##../.....#oo#.#./....#oo#..../...#oo#...../..#oo#....../.#o##......./.##........./............',
+  lighten: '.....#....../.#...#...#../..#.....#.../....###...../...#ooo#..../##.#ooo#.##./...#ooo#..../....###...../..#.....#.../.#...#...#../.....#....../............',
+  darken: '....####..../..##oo#...../.#ooo#....../.#oo#......./#ooo#......./#ooo#......./#oooo#....#./.#oooo####o#/.#oooooooo#./..##oooo##../....####..../............',
+};
+function buildIcons() {
+  const c = document.createElement('canvas'); c.width = c.height = 12;
+  const x = c.getContext('2d');
+  for (const b of $('#tools').children) {
+    x.clearRect(0, 0, 12, 12);
+    ICONS[b.dataset.tool].split('/').forEach((row, j) => [...row].forEach((ch, i) => {
+      if (ch === '.') return;
+      x.fillStyle = ch === '#' ? '#000' : ch === 'o' ? '#fff' : '#2c4c91';
+      x.fillRect(i, j, 1, 1);
+    }));
+    const im = new Image(); im.src = c.toDataURL(); im.alt = b.dataset.tool;
+    b.append(im);
+  }
+}
+
 function setTool(t) {
   state.tool = t;
   for (const b of $('#tools').children) b.classList.toggle('on', b.dataset.tool === t);
@@ -755,7 +779,7 @@ function boot() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('skinmaker')); } catch { /* ignore */ }
   state.slim = !!(saved && saved.slim);
-  if (gl) initGL(); else $('#status').textContent = 'WebGL is unavailable — the 2D editor still works.';
+  if (gl) initGL(); else $('#status').textContent = 'WebGL is unavailable - the 2D editor still works.';
   setSlim(state.slim);
   $('#parts').replaceChildren(...parts.map((p, i) => {
     const l = document.createElement('label'); l.className = 'check';
@@ -764,6 +788,7 @@ function boot() {
     l.append(c, ' ' + p.name);
     return l;
   }));
+  buildIcons();
   swatches($('#palette'), PALETTE);
   setColor(state.color);
   updateHistoryButtons();
