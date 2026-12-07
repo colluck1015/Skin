@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skin Maker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Skin Maker</h1>
+  <div class="group">
+    <button id="btnNew" title="Start from the template skin">New</button>
+    <button id="btnClear" title="Erase everything">Clear</button>
+    <button id="btnImport" title="Open a skin PNG (or drop one anywhere)">Import</button>
+    <button id="btnExport" class="primary" title="Download skin.png">Export PNG</button>
+    <input type="file" id="file" accept="image/png" hidden>
+  </div>
+  <div class="group">
+    <button id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+  </div>
+  <div class="group seg" id="modelSeg" title="Arm width">
+    <button data-slim="0" class="on">Classic</button>
+    <button data-slim="1">Slim</button>
+  </div>
+</header>
+
+<main>
+  <aside class="side">
+    <section>
+      <h2>Tools</h2>
+      <div class="tools" id="tools">
+        <button data-tool="pencil" class="on">Pencil <kbd>B</kbd></button>
+        <button data-tool="eraser">Eraser <kbd>E</kbd></button>
+        <button data-tool="fill" title="Fills connected pixels on one face. Shift+click fills the whole face.">Fill <kbd>G</kbd></button>
+        <button data-tool="picker" title="Hold Alt with any tool to pick a color">Picker <kbd>I</kbd></button>
+        <button data-tool="lighten">Lighten <kbd>L</kbd></button>
+        <button data-tool="darken">Darken <kbd>D</kbd></button>
+      </div>
+      <label class="row">Brush size <input type="range" id="size" min="1" max="4" value="1"><output id="sizeOut">1</output></label>
+      <label class="row" title="Random brightness per pixel, for a textured look">Noise <input type="range" id="variation" min="0" max="30" value="0"><output id="varOut">0%</output></label>
+      <label class="check"><input type="checkbox" id="mirror"> Mirror left / right <kbd>M</kbd></label>
+    </section>
+
+    <section>
+      <h2>Color</h2>
+      <canvas id="sv" width="220" height="130"></canvas>
+      <input type="range" id="hue" min="0" max="360" value="0">
+      <div class="row">
+        <span id="swatch"></span>
+        <input type="text" id="hex" maxlength="7" spellcheck="false">
+      </div>
+      <div class="palette" id="palette"></div>
+      <div class="palette" id="recent"></div>
+    </section>
+
+    <section>
+      <h2>Layer</h2>
+      <div class="seg" id="layerSeg">
+        <button data-layer="0" class="on">Base</button>
+        <button data-layer="1">Overlay</button>
+      </div>
+      <label class="check"><input type="checkbox" id="showOverlay" checked> Show overlay</label>
+      <h2>Parts</h2>
+      <div class="parts" id="parts"></div>
+    </section>
+
+    <section>
+      <h2>View</h2>
+      <label class="check"><input type="checkbox" id="grid" checked> Pixel grid</label>
+      <label class="check"><input type="checkbox" id="walk"> Walk animation</label>
+    </section>
+  </aside>
+
+  <section class="view" id="view3d">
+    <canvas id="gl"></canvas>
+    <div class="status" id="status">Drag the model to paint · drag empty space or right-drag to rotate · scroll to zoom</div>
+  </section>
+
+  <section class="view" id="view2d">
+    <canvas id="tex" width="768" height="768"></canvas>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

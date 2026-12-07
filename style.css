@@ -1,0 +1,94 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column;
+  background: #16181d; color: #d8dbe2;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  user-select: none; -webkit-user-select: none;
+}
+
+button, input { font: inherit; color: inherit; }
+button {
+  background: #2a2e37; border: 1px solid #3a3f4b; border-radius: 6px;
+  padding: 5px 10px; cursor: pointer;
+}
+button:hover { background: #343945; }
+button.on { background: #3b6cf0; border-color: #5a85ff; color: #fff; }
+button.primary { background: #2f9e6b; border-color: #46b884; color: #fff; }
+button:disabled { opacity: .4; cursor: default; }
+kbd { opacity: .55; font: 10px ui-monospace, monospace; margin-left: 4px; }
+
+.topbar {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 8px 12px; background: #1d2027; border-bottom: 1px solid #2c303a;
+}
+.topbar h1 { font-size: 15px; margin: 0 8px 0 0; letter-spacing: .3px; }
+.group { display: flex; gap: 6px; }
+.seg { display: flex; }
+.seg button { border-radius: 0; flex: 1; }
+.seg button:first-child { border-radius: 6px 0 0 6px; }
+.seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+
+main { flex: 1; display: flex; min-height: 0; }
+
+.side {
+  width: 252px; flex: none; overflow-y: auto;
+  background: #1d2027; border-right: 1px solid #2c303a; padding: 4px 14px 14px;
+}
+.side h2 {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 1px;
+  color: #8a90a0; margin: 14px 0 6px;
+}
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 8px; }
+.tools button { text-align: left; }
+.row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.row input[type=range] { flex: 1; min-width: 0; }
+.row output { width: 30px; text-align: right; color: #8a90a0; }
+.check { display: flex; align-items: center; gap: 6px; margin: 5px 0; cursor: pointer; }
+.parts { display: grid; grid-template-columns: 1fr 1fr; }
+
+#sv { width: 100%; height: 130px; border-radius: 6px; cursor: crosshair; display: block; touch-action: none; }
+#hue {
+  width: 100%; height: 12px; margin: 8px 0 2px; border-radius: 6px;
+  -webkit-appearance: none; appearance: none;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+#hue::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 10px; height: 16px; border-radius: 3px;
+  background: #fff; border: 1px solid #000;
+}
+#hue::-moz-range-thumb { width: 10px; height: 16px; border-radius: 3px; background: #fff; border: 1px solid #000; }
+#swatch { width: 34px; height: 26px; border-radius: 6px; border: 1px solid #3a3f4b; flex: none; }
+#hex {
+  flex: 1; min-width: 0; background: #14161a; border: 1px solid #3a3f4b; border-radius: 6px;
+  padding: 4px 8px; font-family: ui-monospace, monospace; user-select: text; -webkit-user-select: text;
+}
+.palette { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 6px; min-height: 0; }
+.palette span { aspect-ratio: 1; border-radius: 3px; cursor: pointer; border: 1px solid #0006; }
+.palette span:hover { outline: 2px solid #fff; }
+
+.view { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; justify-content: center; }
+#view3d { background: #101216; }
+#view2d { background: #14161a; border-left: 1px solid #2c303a; padding: 14px; }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+#tex {
+  max-width: 100%; max-height: 100%; aspect-ratio: 1; height: auto; width: auto;
+  touch-action: none; cursor: crosshair; border-radius: 4px;
+}
+.status {
+  position: absolute; left: 10px; bottom: 8px; right: 10px;
+  color: #8a90a0; font-size: 12px; pointer-events: none;
+}
+
+body.drop::after {
+  content: "Drop skin PNG to import"; position: fixed; inset: 0; display: flex;
+  align-items: center; justify-content: center; font-size: 22px;
+  background: #101216d9; border: 3px dashed #5a85ff;
+}
+
+@media (max-width: 900px) {
+  main { flex-direction: column; overflow-y: auto; }
+  .side { width: auto; border-right: 0; overflow: visible; }
+  .view { flex: none; height: 70vh; }
+  #view2d { border-left: 0; }
+}
